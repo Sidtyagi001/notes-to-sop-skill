@@ -1,0 +1,13 @@
+Vendor invoice intake - notes from Tuesday's finance huddle
+
+Goal: every vendor invoice must have a matching purchase order before finance pays it.
+This process covers all vendor invoices. It does not cover employee expense claims.
+Priya is the finance coordinator. Priya receives invoices in the shared AP inbox and checks each invoice against its purchase order.
+If the invoice matches the purchase order, Priya marks it "matched" in the AP tracker.
+If the invoice does not match the purchase order, Priya emails the vendor to ask for a corrected invoice.
+Dev, the finance manager, reviews and approves every matched invoice in the AP tracker.
+After approval, Priya schedules payment for the next payment run.
+Check before approval: invoice number, vendor name and amount must match the purchase order.
+Check before payment is scheduled: Dev's approval must be recorded in the AP tracker.
+If a vendor never responds, we have not decided what to do.
+We also did not set a deadline for the vendor to send a corrected invoice.
