@@ -1,0 +1,7 @@
+Refund requests - quick notes
+
+When a customer asks for a refund, the support person logs the request in the refund sheet.
+Next, the request is checked against the delivery date: if the order was delivered more than 14 days ago, the refund is declined.
+Otherwise the refund is approved and the customer is told by email.
+We still need to decide who checks the delivery date and who can approve refunds, and nobody has written down what to do if the order number is missing.
+Not sure whether refunds over $200 need extra approval.
