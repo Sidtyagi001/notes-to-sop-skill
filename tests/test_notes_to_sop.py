@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import json
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 EXAMPLES = ROOT / "examples"
 VALIDATOR = SCRIPTS / "validate_sop.py"
+GENERATOR = SCRIPTS / "generate_annotator_docx.py"
+VENDOR_DIR = EXAMPLES / "01-vendor-invoice-intake"
+VENDOR_PLAN = VENDOR_DIR / "annotator-guide-plan.json"
+VENDOR_GUIDE = VENDOR_DIR / "annotator-guide.docx"
 
 MINIMAL_SOURCE = "Alex does the thing [S9] [M99] and nothing else."
 MINIMAL_NONE_SOP = f"""# Sample SOP (Draft)
@@ -106,6 +114,7 @@ Purpose not specified in the provided notes [M1]; the notes state that nothing w
 
 sys.path.insert(0, str(SCRIPTS))
 import validate_sop  # noqa: E402  (import after adding scripts/ to sys.path)
+import generate_annotator_docx as guide  # noqa: E402
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -118,6 +127,36 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
         errors="replace",
         timeout=30,
     )
+
+
+def run_generator(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(GENERATOR), *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+
+def load_vendor_plan() -> dict:
+    return json.loads(VENDOR_PLAN.read_text(encoding="utf-8"))
+
+
+def docx_parts(path: Path) -> dict:
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def docx_text(path: Path) -> str:
+    root = ET.fromstring(docx_parts(path)["word/document.xml"])
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    paragraphs = []
+    for para in root.findall(".//w:p", ns):
+        paragraphs.append("".join(node.text or "" for node in para.findall(".//w:t", ns)))
+    return "\n".join(paragraphs)
 
 
 def example_paths(name: str) -> tuple[Path, Path]:
@@ -385,6 +424,280 @@ class TestCliAndReadOnlyBehaviour(unittest.TestCase):
             result = run_cli(str(output_path), "--input", str(input_path))
             self.assertEqual(result.returncode, 0, result.stderr)
         after = {path: sha256(path) for path in files}
+        self.assertEqual(before, after)
+
+
+class TestAnnotatorGuidePlan(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sop = guide.parse_sop((VENDOR_DIR / "expected-output.md").read_text(encoding="utf-8"))
+        self.gap_ids = [row["ID"] for row in self.sop["gaps"]]
+        self.plan = load_vendor_plan()
+
+    def test_vendor_plan_passes_schema_and_covers_requested_material(self) -> None:
+        self.assertEqual(guide.validate_plan(self.plan, self.gap_ids), [])
+        self.assertEqual(self.gap_ids, ["M1", "M2", "M3"])
+        self.assertEqual(
+            [label["name"] for label in self.plan["labels"]],
+            ["Vendor name", "Invoice number", "Amount", "PO match", "Approval recorded"],
+        )
+        type_names = [item["name"] for item in self.plan["annotation_types"]]
+        self.assertEqual(type_names, ["Text span", "Single-label classification", "Verification"])
+        self.assertEqual({row["id"] for row in self.plan["gap_guidance"]}, set(self.gap_ids))
+        for label in self.plan["labels"]:
+            self.assertEqual(label["status"], "proposed")
+            self.assertIn(label["annotation_type"], type_names)
+        self.assertEqual(self.plan["worked_sample"]["status"], "proposed")
+        for item in self.plan["worked_sample"]["items"]:
+            self.assertIn(item["span"], self.plan["worked_sample"]["text"])
+
+    def test_plan_rejects_unknown_types_and_duplicate_names(self) -> None:
+        plan = copy.deepcopy(self.plan)
+        plan["labels"][0]["annotation_type"] = "Relationship"
+        plan["labels"][1]["name"] = plan["labels"][0]["name"]
+        plan["annotation_types"].append(copy.deepcopy(plan["annotation_types"][0]))
+        joined = "\n".join(guide.validate_plan(plan, self.gap_ids))
+        self.assertIn("labels[0].annotation_type: 'Relationship' is not defined in annotation_types", joined)
+        self.assertIn("labels[1].name: duplicate label 'Vendor name'", joined)
+        self.assertIn("annotation_types[3].name: duplicate annotation type 'Text span'", joined)
+
+    def test_plan_rejects_bad_sample_spans_labels_types_and_gap_ids(self) -> None:
+        plan = copy.deepcopy(self.plan)
+        plan["worked_sample"]["items"][0]["span"] = "Northwind Office Supply"
+        plan["worked_sample"]["items"][1]["label"] = "Vendor"
+        plan["worked_sample"]["items"][2]["type"] = "Entity"
+        plan["gap_guidance"][0]["id"] = "M99"
+        plan["gap_guidance"].append(copy.deepcopy(plan["gap_guidance"][1]))
+        joined = "\n".join(guide.validate_plan(plan, self.gap_ids))
+        self.assertIn(
+            "worked_sample.items[0].span: 'Northwind Office Supply' does not occur verbatim in worked_sample.text",
+            joined,
+        )
+        self.assertIn("worked_sample.items[1].label: 'Vendor' is not defined in labels", joined)
+        self.assertIn("worked_sample.items[2].type: 'Entity' is not defined in annotation_types", joined)
+        self.assertIn(
+            "gap_guidance[0].id: 'M99' is not a gap in the SOP's Missing Information section",
+            joined,
+        )
+        self.assertIn("gap_guidance[3].id: duplicate guidance for M2", joined)
+
+    def test_plan_rejects_wrong_schema_missing_fields_and_bad_status(self) -> None:
+        self.assertEqual(guide.validate_plan([], self.gap_ids), ["plan: must be a JSON object"])
+        plan = copy.deepcopy(self.plan)
+        plan["schema_version"] = True
+        del plan["follow_ups"]
+        plan["labels"][0]["status"] = "approved"
+        plan["worked_sample"]["items"] = []
+        plan["guide"]["extra"] = "nope"
+        joined = "\n".join(guide.validate_plan(plan, self.gap_ids))
+        for expected in (
+            "schema_version: must be 1",
+            "plan: missing required field 'follow_ups'",
+            "labels[0].status: must be 'proposed' or 'confirmed'",
+            "worked_sample.items: must contain at least one item",
+            "guide: unknown field 'extra'",
+        ):
+            self.assertIn(expected, joined)
+
+
+class TestAnnotatorGuideCli(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.temp = Path(self._temp.name)
+        self.sop = VENDOR_DIR / "expected-output.md"
+        self.plan = VENDOR_PLAN
+        self.input = VENDOR_DIR / "input.txt"
+        self.out = self.temp / "annotator-guide.docx"
+
+    def generate(self, *, out=None, sop=None, plan=None, input_file=None, sop_set=True):
+        args = [
+            str(sop or self.sop),
+            str(plan or self.plan),
+            "--out",
+            str(out or self.out),
+            "--input",
+            str(input_file or self.input),
+        ]
+        if sop_set:
+            args.append("--sop-set")
+        return run_generator(*args)
+
+    def test_generates_valid_docx_with_required_content(self) -> None:
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: wrote", result.stdout)
+        self.assertIn("5 label(s), 3 open gap(s)", result.stdout)
+        parts = docx_parts(self.out)
+        for name in (
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "docProps/core.xml",
+            "docProps/app.xml",
+            "word/document.xml",
+            "word/styles.xml",
+            "word/footer1.xml",
+            "word/_rels/document.xml.rels",
+        ):
+            self.assertIn(name, parts)
+            ET.fromstring(parts[name])
+        with zipfile.ZipFile(self.out) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read("word/document.xml").count(b"<w:tbl>"), archive.read("word/document.xml").count(b"</w:tbl>"))
+        text = docx_text(self.out)
+        for expected in (
+            "Vendor Invoice Intake — Annotator Guide",
+            "1. SOP summary at a glance",
+            "Ensure every vendor invoice has a matching purchase order before finance pays it. [S1]",
+            "2. Labels to annotate",
+            "Vendor name",
+            "Invoice number",
+            "Amount",
+            "PO match",
+            "Approval recorded",
+            "Proposed",
+            "Text span",
+            "Single-label classification",
+            "Verification",
+            "3. Annotation types",
+            "4. Fictional worked sample",
+            "FICTIONAL SAMPLE — not a real invoice or approval record",
+            "Northwind Office Supplies",
+            "NW-2048",
+            "USD 4,280.00",
+            "5. Human annotator follow-up and escalation",
+            "6. Unresolved SOP gaps",
+            "M1",
+            "M2",
+            "M3",
+            "What should the team do if a vendor never responds to a correction request?",
+            "What deadline should apply for a vendor to send a corrected invoice?",
+            "Who should confirm that Dev's approval is recorded before payment is scheduled?",
+        ):
+            self.assertIn(expected, text)
+
+    def test_committed_sample_docx_matches_generator_output(self) -> None:
+        self.assertTrue(VENDOR_GUIDE.is_file(), "bundled annotator-guide.docx is missing")
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        committed = docx_parts(VENDOR_GUIDE)
+        fresh = docx_parts(self.out)
+        self.assertEqual(set(committed), set(fresh))
+        for name in sorted(committed):
+            if name == "docProps/core.xml":
+                continue
+            self.assertEqual(
+                committed[name],
+                fresh[name],
+                f"{name} differs from the committed sample; regenerate annotator-guide.docx",
+            )
+
+    def test_generation_requires_sop_set_gate(self) -> None:
+        result = self.generate(sop_set=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not marked as set", result.stderr)
+        self.assertIn("--sop-set", result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_generator_rejects_invalid_sop_and_writes_nothing(self) -> None:
+        bad = self.temp / "bad-sop.md"
+        bad.write_text(self.sop.read_text(encoding="utf-8").replace("[M3]", "[M99]"), encoding="utf-8")
+        result = self.generate(sop=bad)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("INVALID SOP:", result.stderr)
+        self.assertIn("[M99] is cited but has no row", result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_generator_verifies_source_excerpts_against_input(self) -> None:
+        original = self.sop.read_text(encoding="utf-8")
+        mutated = original.replace(
+            "Priya emails the vendor to ask for a corrected invoice.",
+            "Priya contacts the vendor to ask for a corrected invoice.",
+        )
+        self.assertNotEqual(original, mutated)
+        self.assertEqual(validate_sop.validate_sop(mutated), [])
+        bad = self.temp / "paraphrased-sop.md"
+        bad.write_text(mutated, encoding="utf-8")
+        result = self.generate(sop=bad)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("INVALID SOP:", result.stderr)
+        self.assertIn("S5 excerpt is not verbatim in the input", result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_generator_rejects_invalid_plan(self) -> None:
+        plan = load_vendor_plan()
+        plan["worked_sample"]["items"][0]["span"] = "Northwind Office Supply"
+        bad_plan = self.temp / "bad-plan.json"
+        bad_plan.write_text(json.dumps(plan), encoding="utf-8")
+        result = self.generate(plan=bad_plan)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("INVALID PLAN:", result.stderr)
+        self.assertIn("worked_sample.items[0].span", result.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_generator_refuses_to_overwrite_existing_output(self) -> None:
+        self.out.write_bytes(b"keep this existing file")
+        before = sha256(self.out)
+        result = self.generate()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("already exists", result.stderr)
+        self.assertIn("never overwritten", result.stderr)
+        self.assertEqual(sha256(self.out), before)
+        self.assertEqual(self.out.read_bytes(), b"keep this existing file")
+
+    def test_generator_io_errors_exit_2_without_output(self) -> None:
+        malformed = self.temp / "malformed.json"
+        malformed.write_text("{not json", encoding="utf-8")
+        result = self.generate(plan=malformed, out=self.temp / "a.docx")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not valid JSON", result.stderr)
+        result = self.generate(plan=self.temp / "missing.json", out=self.temp / "b.docx")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("ERROR: cannot read plan file", result.stderr)
+        result = self.generate(sop=self.temp / "missing.md", out=self.temp / "c.docx")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("ERROR: cannot read SOP file", result.stderr)
+        for name in ("a.docx", "b.docx", "c.docx"):
+            self.assertFalse((self.temp / name).exists())
+
+    def test_generator_handles_sop_with_no_missing_information(self) -> None:
+        sop_path = self.temp / "minimal-sop.md"
+        sop_path.write_text(MINIMAL_NONE_SOP, encoding="utf-8")
+        input_path = self.temp / "minimal-input.txt"
+        input_path.write_text(MINIMAL_SOURCE + "\n", encoding="utf-8")
+        plan = load_vendor_plan()
+        plan["guide"]["title"] = "Sample SOP — Annotator Guide"
+        plan["gap_guidance"] = []
+        plan_path = self.temp / "minimal-plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        result = self.generate(sop=sop_path, plan=plan_path, input_file=input_path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 open gap(s)", result.stdout)
+        text = docx_text(self.out)
+        self.assertIn("Sample SOP — Annotator Guide", text)
+        self.assertIn("No open gaps were recorded in this SOP.", text)
+        self.assertNotIn("Question to ask", text)
+
+    def test_generator_renders_confirmed_labels_and_sample(self) -> None:
+        plan = load_vendor_plan()
+        plan["labels"][0]["status"] = "confirmed"
+        plan["worked_sample"]["status"] = "confirmed"
+        plan_path = self.temp / "confirmed-plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        out = self.temp / "confirmed.docx"
+        result = self.generate(plan=plan_path, out=out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = docx_text(out)
+        self.assertIn("Vendor name\nConfirmed", text)
+        self.assertIn("Invoice number\nProposed", text)
+        self.assertIn("Confirmed SAMPLE", text)
+
+    def test_generator_never_modifies_example_or_source_files(self) -> None:
+        watched = sorted({self.sop, self.plan, self.input, VENDOR_GUIDE, *EXAMPLES.glob("*/*")})
+        before = {path: sha256(path) for path in watched}
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.out.exists())
+        after = {path: sha256(path) for path in watched}
         self.assertEqual(before, after)
 
 
