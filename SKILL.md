@@ -1,6 +1,6 @@
 ---
 name: notes-to-sop
-description: Turn rough notes, meeting minutes, or a transcript into a draft SOP with a sourced purpose, scope, owners, numbered steps, checks, edge cases, and an explicit missing-information list. Use when asked to convert notes into an SOP, process document, runbook, or checklist. Never invents owners, deadlines, thresholds, tools, or approvals; unresolved details are flagged as missing instead.
+description: Turn rough notes, meeting minutes, or a transcript into a draft SOP with a sourced purpose, scope, owners, numbered steps, checks, edge cases, and an explicit missing-information list. Use when asked to convert notes into an SOP, process document, runbook, or checklist. Never invents owners, deadlines, thresholds, tools, or approvals; unresolved details are flagged as missing instead. Once the owner marks the validated SOP as set, generate a DOCX annotator guide with proposed labels, sample examples, annotation types, a fictional worked sample, and human follow-up guidance.
 ---
 
 # Notes to SOP
@@ -17,11 +17,14 @@ Turn the supplied notes or transcript into a **draft SOP for owner review**. You
 6. **Do not silently repair the input.** Ambiguous phrases, missing conditions, and possible transcription errors become questions, not assumptions.
 7. **Never overwrite the input.** Write the SOP to a new path (for example `<input-name>.sop.md`) or return it in the response. The examples in this skill are read-only sample data.
 8. **This is a draft, not an approved policy.** Do not claim that anyone agreed to it.
+9. **Generate the annotator guide only after the SOP is set.** Both gates must pass: `validate_sop.py` passes (with `--input` whenever the input is available) and the owner explicitly marks the SOP as set. Your own review, a draft, or an earlier request to write the SOP is not that approval. If either gate is missing, say which one and stop.
+10. **The annotator guide proposes; it never adds policy or answers gaps.** Labels, annotation types, examples, allowed values, and follow-up routes are proposed for owner confirmation unless the owner confirmed them. Mark each `Proposed` or `Confirmed` honestly. Keep every open `[M#]` question unresolved in the guide, and use clearly labeled fictional sample data.
+11. **Never overwrite any file.** Write the plan and the DOCX to new paths. The generator refuses to replace an existing `.docx`, and example files are read-only.
 
 ## Inputs and output
 
 - **Input:** rough notes, meeting minutes, or a transcript, supplied by the user. It may have no punctuation, speaker labels, or timestamps.
-- **Output:** one Markdown document in the format below.
+- **Output:** one Markdown SOP in the format below. The gated annotator-guide stage at the end adds one JSON annotation plan and one DOCX after the owner marks the SOP as set.
 
 If no notes are supplied, or the supplied file cannot be read, say what is missing and stop. Do not invent a process to fill the gap.
 
@@ -40,6 +43,7 @@ If no notes are supplied, or the supplied file cannot be read, say what is missi
 6. **Validate, then review manually.** After writing the output, run:
    `python scripts/validate_sop.py OUTPUT.md --input INPUT.txt`
    Fix every reported error. A passing validator checks the contract and quotes, not whether your interpretation is correct; still review the rules below.
+7. **Stop at the draft unless the owner marks it set.** Do not generate the annotator guide until both gates in "After the SOP is set" pass.
 
 ## Output format
 
@@ -108,6 +112,84 @@ Use these headings in this order. Replace angle-bracket text with sourced conten
 - `Unassigned [M1]` means the action is sourced but no owner is stated. `Not specified [M6]` means a detail or performer is unknown. Both must point to a real missing row.
 - Do not leave bare placeholders such as `TBD`, `TODO`, `???`, `<owner>`, or `[name]`. Use a linked `[M#]` instead.
 
+## After the SOP is set: annotator guide (DOCX)
+
+The annotator guide is a separate, gated stage. Generate it only when:
+
+1. the SOP passes `python scripts/validate_sop.py OUTPUT.md --input INPUT.txt`, and
+2. the owner explicitly marks the SOP as set (for example, "the SOP is set" or "approved as set for annotation").
+
+If the owner asks for the guide before both gates pass, say which gate is missing and stop. Do not mark the SOP as set yourself.
+
+### 1. Build the annotation plan
+
+Save the plan as a new JSON file such as `PROCESS.annotator-plan.json`. Structure it like this:
+
+```json
+{
+  "schema_version": 1,
+  "guide": {"title": "...", "subtitle": "..."},
+  "annotation_types": [
+    {"name": "...", "purpose": "...", "when_to_use": "...", "example": "...", "follow_up": "..."}
+  ],
+  "labels": [
+    {
+      "name": "...", "definition": "...", "annotation_type": "<name from annotation_types>",
+      "example": "...", "follow_up": "...", "status": "proposed"
+    }
+  ],
+  "worked_sample": {
+    "title": "...", "status": "proposed", "disclaimer": "...", "text": "...",
+    "items": [{"span": "<verbatim in text>", "label": "<label name>", "type": "<annotation type name>", "note": "..."}]
+  },
+  "follow_ups": [
+    {"topic": "...", "when": "...", "action": "...", "escalate_to": "..."}
+  ],
+  "gap_guidance": [
+    {"id": "M1", "annotator_guidance": "...", "proposed_route": "..."}
+  ]
+}
+```
+
+Plan rules:
+
+- **Required shape:** all top-level keys are required. `status` on a label or on `worked_sample` is optional and defaults to `"proposed"`; allowed values are `"proposed"` and `"confirmed"`. `worked_sample.disclaimer` is optional. Unknown fields, empty strings, duplicate label or type names, unknown type/label references, and sample spans that do not occur verbatim in `worked_sample.text` are rejected.
+- **Labels:** derive labels from the records and checks in the SOP. For the vendor invoice example that means labels such as Vendor name, Invoice number, Amount, PO match, and Approval recorded. Each label needs a definition of what to annotate, one sample example, its annotation type, and what the human annotator does when the value is missing, unreadable, ambiguous, or contradictory. Use labels the owner supplied; otherwise mark them `"proposed"`.
+- **Annotation types:** define each type's purpose, when to use it, an example, and what to do when unsure. When the owner has not defined a set, use `Text span`, `Single-label classification`, and `Verification`. Any closed value set (for example `Matched | Not matched`) belongs in the label definition or example and stays proposed until the owner confirms it.
+- **Worked sample:** use clearly labeled fictional data only. Every `items[].span` must occur verbatim in `worked_sample.text`; every item's `label` and `type` must name an existing label and annotation type. Do not copy real people, vendors, customers, invoices, or other data from the notes into the sample.
+- **Human follow-ups and escalation:** cover at least missing or unreadable fields, a record needed for a check that is absent, a case that fits no label or allowed value, annotator disagreement, and gaps in the SOP. Say what the annotator does (record, pause, route) and where to escalate. Name only owners or roles that appear in the SOP, or write `process owner — not named in the notes`. Treat every route as proposed until the owner confirms it.
+- **Gaps:** `gap_guidance` may be empty, but every `id` must exist in the SOP's `## 7. Missing Information`. For each `M#`, write guidance that keeps the gap unresolved: pause the item, record only what is visible, and route the question. Do not answer the question or assign a new rule. Every SOP `M#` is included in the DOCX even if it has no guidance row.
+
+`examples/01-vendor-invoice-intake/annotator-guide-plan.json` is the complete worked example of this schema.
+
+### 2. Generate and verify the DOCX
+
+```bash
+python scripts/validate_sop.py OUTPUT.md --input INPUT.txt
+python scripts/generate_annotator_docx.py OUTPUT.md PLAN.json --out annotator-guide.docx --sop-set --input INPUT.txt
+```
+
+- The generator re-runs SOP validation itself. `--sop-set` is the owner gate: pass it only after the owner marks the SOP as set.
+- `--out` must be a new path. The generator refuses to overwrite an existing file and never modifies the SOP, plan, input, or any existing output.
+- Exit codes: `0` guide written; `1` invalid SOP or invalid plan (every error is listed; fix and rerun); `2` usage, missing gate, I/O error, invalid JSON, or existing output path.
+- If generation fails, do not present a partial or stale file as complete.
+
+### 3. What the generated DOCX contains
+
+- Title and gate status: guide title, owner-set SOP reference, and a notice that Proposed items await confirmation.
+- SOP summary: purpose, scope, named owners, procedure, checks, edge cases, counts, and source count, extracted from the validated SOP.
+- Labels: each label with its proposed/confirmed status, annotation type, fictional sample example, definition, and annotator follow-up.
+- Annotation types: purpose, when to use, example, and what to do if unsure.
+- Fictional worked sample: the clearly marked sample text, then each proposed span with its label, type, and annotator note.
+- Human annotator follow-up and escalation: topic, when it applies, what the annotator does, and the proposed escalation route.
+- Unresolved SOP gaps: every `M#` with its missing detail, question to ask, annotator guidance, and proposed route. None is answered.
+- Closing statement that the guide does not approve the process, add policy, or replace the SOP.
+
+### 4. Report back
+
+- Give the DOCX path, the SOP and plan it used, and the labels, annotation types, and gaps it carries.
+- State plainly that Proposed labels, examples, value sets, and escalation routes need process-owner confirmation before annotation starts.
+
 ## Before returning
 
 Review these checks yourself, in addition to running the validator:
@@ -120,7 +202,13 @@ Review these checks yourself, in addition to running the validator:
 - [ ] Every procedure owner matches the Owners table.
 - [ ] The output is marked Draft and was written to a path other than the input.
 - [ ] `validate_sop.py` passes with `--input`.
+- [ ] If an annotator guide was generated: validation passed and the owner explicitly marked the SOP as set first.
+- [ ] Labels and the worked sample are marked Proposed or Confirmed, and the worked sample is fictional.
+- [ ] Every `M#` gap remains unresolved in the guide, with its open question and no invented answer.
+- [ ] The guide DOCX and plan were written to new paths; no input, SOP, plan, or existing output was modified.
 
 ## Validation errors
 
 `scripts/validate_sop.py` checks the structure, table columns, citations, owner references, obvious placeholders, and (with `--input`) that each source excerpt occurs verbatim in the input after whitespace normalization. It exits `0` on success, `1` for an invalid SOP, and `2` for usage or I/O errors. It never writes files. If validation fails, fix and rerun; do not present an invalid output as complete.
+
+`scripts/generate_annotator_docx.py` re-validates the SOP, validates the annotation plan, and writes a new DOCX only when `--sop-set` is passed. It exits `0` when the guide is written, `1` for an invalid SOP or plan, and `2` for usage, missing gate, I/O, invalid JSON, or existing-output errors.
