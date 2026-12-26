@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "guide": {
+    "title": "Vendor Invoice Intake — Annotator Guide",
+    "subtitle": "A proposed human-annotation guide for the owner-set Vendor Invoice Intake SOP. All examples are fictional sample data."
+  },
+  "annotation_types": [
+    {
+      "name": "Text span",
+      "purpose": "Marks the exact contiguous words or characters that carry a label value.",
+      "when_to_use": "Use for values copied from an invoice or tracker, such as the vendor name, invoice number, or amount. Select the smallest complete span and exclude field prompts and surrounding punctuation.",
+      "example": "Vendor name → \"Northwind Office Supplies\"",
+      "follow_up": "If the value is missing, split across lines, or unreadable, do not reconstruct it. Follow the label's follow-up and escalate."
+    },
+    {
+      "name": "Single-label classification",
+      "purpose": "Assigns exactly one value from a defined, closed set.",
+      "when_to_use": "Use for outcomes or states the SOP describes, such as marking an invoice as matched in the AP tracker. The allowed values must be confirmed with the process owner before use.",
+      "example": "PO match → Matched | Not matched",
+      "follow_up": "If no allowed value fits, do not invent a new value or pick the closest one. Leave the item unclassified, record why, and ask the process owner."
+    },
+    {
+      "name": "Verification",
+      "purpose": "Confirms whether a required condition or record exists, based on evidence the annotator can see.",
+      "when_to_use": "Use for checks the SOP says to confirm, such as whether Dev's approval is recorded in the AP tracker before payment is scheduled (C2). Record the evidence seen, such as the tracker entry.",
+      "example": "Approval recorded → Verified (tracker shows Dev's approval) | Not verified | Unable to verify",
+      "follow_up": "If the record cannot be accessed or is ambiguous, record 'unable to verify' and escalate. Never mark a check verified by assumption."
+    }
+  ],
+  "labels": [
+    {
+      "name": "Vendor name",
+      "definition": "The vendor or supplier named on the invoice. Use it for the C1 check that the vendor name matches the purchase order.",
+      "annotation_type": "Text span",
+      "example": "Northwind Office Supplies (fictional vendor)",
+      "follow_up": "If the vendor name is missing, unreadable, or does not match the purchase order, do not guess or correct it. Record the discrepancy and pause the item for the process owner.",
+      "status": "proposed"
+    },
+    {
+      "name": "Invoice number",
+      "definition": "The invoice identifier printed on the invoice. Use it for the C1 check that the invoice number matches the purchase order.",
+      "annotation_type": "Text span",
+      "example": "NW-2048 (fictional invoice number)",
+      "follow_up": "If the number is missing, unreadable, or differs from the purchase order, annotate only what is visible, flag the mismatch, and do not invent a corrected number.",
+      "status": "proposed"
+    },
+    {
+      "name": "Amount",
+      "definition": "The invoice total that must match the purchase order under C1. Annotate the amount exactly as printed, including its currency.",
+      "annotation_type": "Text span",
+      "example": "USD 4,280.00 (fictional amount)",
+      "follow_up": "If the amount or currency is missing or ambiguous, do not infer it from other fields. Record what is visible and pause the item for the process owner.",
+      "status": "proposed"
+    },
+    {
+      "name": "PO match",
+      "definition": "The outcome of comparing the invoice with its purchase order under C1: Matched when vendor name, invoice number, and amount all agree; Not matched when the comparison confirms they differ.",
+      "annotation_type": "Single-label classification",
+      "example": "Matched — vendor name, invoice number, and amount agree with PO-1042 (fictional).",
+      "follow_up": "If the purchase order is missing or unreadable so the comparison cannot be completed, do not choose Matched or Not matched. Record 'unable to verify' and escalate before annotating a value.",
+      "status": "proposed"
+    },
+    {
+      "name": "Approval recorded",
+      "definition": "Whether Dev's approval is recorded in the AP tracker before payment is scheduled (C2). Verify the record; do not treat approval as implied by another field.",
+      "annotation_type": "Verification",
+      "example": "AP tracker shows 'Approved — Dev' before payment is scheduled (fictional).",
+      "follow_up": "If no approval entry is visible or the tracker cannot be checked, do not mark it verified. Record 'unable to verify' and follow the approval escalation route; who performs C2 is still open as M3.",
+      "status": "proposed"
+    }
+  ],
+  "worked_sample": {
+    "title": "Sample: fictional vendor invoice for Northwind Office Supplies",
+    "status": "proposed",
+    "disclaimer": "Fictional sample data only. Northwind Office Supplies, NW-2048, PO-1042, and the tracker entries are invented for practice and are not a real invoice, vendor, person, or approval record.",
+    "text": "FICTIONAL SAMPLE — not a real invoice or approval record\nVendor: Northwind Office Supplies\nInvoice number: NW-2048\nInvoice amount: USD 4,280.00\nPurchase order: PO-1042\nMatch check: vendor name, invoice number, and amount agree with the purchase order.\nAP tracker status: \"matched\" marked by Priya; approval record: \"Approved — Dev\".",
+    "items": [
+      {
+        "span": "Northwind Office Supplies",
+        "label": "Vendor name",
+        "type": "Text span",
+        "note": "Span only the vendor's name, not the 'Vendor:' prompt. C1 compares this name with the vendor name on the purchase order."
+      },
+      {
+        "span": "NW-2048",
+        "label": "Invoice number",
+        "type": "Text span",
+        "note": "The exact identifier as printed. C1 compares it with the purchase order number."
+      },
+      {
+        "span": "USD 4,280.00",
+        "label": "Amount",
+        "type": "Text span",
+        "note": "Include the currency and punctuation exactly as printed. C1 compares the amount with the purchase order."
+      },
+      {
+        "span": "matched",
+        "label": "PO match",
+        "type": "Single-label classification",
+        "note": "One value from the proposed set Matched | Not matched. This sample is Matched because all three C1 fields agree with PO-1042."
+      },
+      {
+        "span": "Approved — Dev",
+        "label": "Approval recorded",
+        "type": "Verification",
+        "note": "The tracker entry is the evidence that Dev's approval is recorded before payment is scheduled (C2). Record the evidence seen; who must perform this confirmation is still open as M3."
+      }
+    ]
+  },
+  "follow_ups": [
+    {
+      "topic": "Missing, unreadable, or ambiguous field",
+      "when": "Vendor name, invoice number, or amount is blank, illegible, or has more than one possible reading.",
+      "action": "Annotate only what is visibly present. Do not copy a value from another field or from memory. Mark the item as paused, record what is unclear, and link the question to the process owner.",
+      "escalate_to": "Priya (finance coordinator), who receives and checks invoices in the SOP, with the process owner deciding any rule."
+    },
+    {
+      "topic": "Purchase order missing or cannot be compared",
+      "when": "Step 1's comparison with the purchase order cannot be completed because the purchase order is missing, unreadable, or does not show the fields C1 names.",
+      "action": "Do not label PO match as Matched or Not matched. Record 'unable to verify', list the missing comparison information, and pause the item. Do not request a correction or approve payment yourself.",
+      "escalate_to": "Priya (finance coordinator) for the missing purchase order; process owner for any rule not stated in the SOP."
+    },
+    {
+      "topic": "Approval not visible in the AP tracker",
+      "when": "C2's condition — Dev's approval recorded in the AP tracker — is absent, incomplete, or the tracker cannot be checked.",
+      "action": "Record Approval recorded as 'unable to verify' and note what was checked. Do not infer approval from the 'matched' status or from any other field. Pause the item before the payment-scheduling step.",
+      "escalate_to": "Dev (finance manager) to confirm approval status; the process owner must assign who performs C2 (M3)."
+    },
+    {
+      "topic": "Case does not fit a label, type, or allowed value",
+      "when": "A document shows a state or value not covered by this guide, or two annotators disagree on a label or value.",
+      "action": "Leave the item unannotated, write a short note explaining the mismatch, and do not create a new label or value. Ask the process owner and record the answer outside the annotation until the guide is updated.",
+      "escalate_to": "process owner — not named in the source notes. Log the question with the open SOP gap it relates to, if any."
+    },
+    {
+      "topic": "Vendor correction requested but no response",
+      "when": "A corrected invoice was requested under step 3 and the vendor has not responded, or a response is late against an unknown deadline.",
+      "action": "Record the request date and that no response was seen. Do not decide when to cancel, escalate, or pay. Pause the item and point to M1 and M2.",
+      "escalate_to": "Priya (finance coordinator), who emails vendors under step 3, with the process owner answering M1 and M2."
+    }
+  ],
+  "gap_guidance": [
+    {
+      "id": "M1",
+      "annotator_guidance": "Do not improvise a next step for a non-responsive vendor. Mark the vendor as 'no response seen' only when the record shows the correction request and the absence of a reply; otherwise record 'unable to verify'. Pause the item.",
+      "proposed_route": "Process owner — not named in the notes, with Priya (finance coordinator) supplying the correction-request record."
+    },
+    {
+      "id": "M2",
+      "annotator_guidance": "Do not treat any date as a deadline or mark a corrected invoice as late. Record the correction-request date if visible; if timing affects the next action, pause and ask the process owner.",
+      "proposed_route": "Process owner — not named in the notes."
+    },
+    {
+      "id": "M3",
+      "annotator_guidance": "When no approval entry is visible, record Approval recorded as 'unable to verify'; never infer approval. Note who actually checked the tracker, if identifiable, and do not assign the C2 confirmation to anyone.",
+      "proposed_route": "Dev (finance manager) for approval evidence; process owner for assigning who performs C2."
+    }
+  ]
+}
